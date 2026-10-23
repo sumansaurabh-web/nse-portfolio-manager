@@ -1,0 +1,259 @@
+import re
+import json
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from langchain_core.messages import SystemMessage,HumanMessage
+from agent_system.config import llm
+from agent_system.state import PortfolioState
+from agent_system.data_fetchers import process_stock_fundamentals, fetch_macro_headlines
+
+def screener_node(state: PortfolioState):
+    """Multi-threaded quantitative stock screener processing all NSE 500 candidates."""
+    raw_universe = state["nse_universe"]
+    total_stocks = len(raw_universe)
+    print(f"\n--- [1. Screener Agent] Multi-threaded screening of {total_stocks} NSE 500 stocks ---")
+    
+    passed_screening = []
+    metadata_cache = {}
+    
+    # Run requests concurrently using 20 worker threads
+    max_workers = 20
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        # Submit all stock tasks to thread pool
+        future_to_ticker = {
+            executor.submit(process_stock_fundamentals, ticker): ticker 
+            for ticker in raw_universe
+        }
+        
+        for future in as_completed(future_to_ticker):
+            result = future.result()
+            if result:
+                ticker = result["ticker"]
+                passed_screening.append(ticker)
+                metadata_cache[ticker] = result["data"]
+
+    # Fallback guard
+    if not passed_screening:
+        passed_screening = ["RELIANCE", "TCS", "INFY", "ITC", "LT"]
+
+    print(f"\n   └─ Parallel Screener completed. Shortlisted {len(passed_screening)} stocks out of {total_stocks}.")
+    return {
+        "screened_stocks": passed_screening,
+        "stock_metadata": metadata_cache,# Store in graph state
+        "messages": state["messages"] + [f"Parallel Screener shortlisted {len(passed_screening)} stocks from NSE 500."]
+    }
+
+def valuation_node(state: PortfolioState):
+    print("\n--- [2. Valuation Agent] Computing intrinsic valuation models ---")
+    valuations = {}
+    
+    for stock in state["screened_stocks"]:
+        market_price = state["stock_metadata"][stock]["market_price"]
+        
+        prompt = (
+            f"As a valuation analyst, estimate a reasonable Discounted Cash Flow (DCF) "
+            f"intrinsic value per share for Indian equity '{stock}' given its current price is ₹{market_price}. "
+            "Reply strictly with a single estimated numeric value representing the intrinsic price in rupees (e.g. 1450)."
+        )
+        
+        response = llm.invoke([HumanMessage(content=prompt)])
+        
+        try:
+            import re
+            numbers = re.findall(r"\d+\.?\d*", response.content)
+            intrinsic_val = float(numbers[0]) if numbers else market_price * 1.15
+        except Exception:
+            intrinsic_val = round(market_price * 1.18, 2)
+            
+        margin_of_safety = round(((intrinsic_val - market_price) / market_price) * 100, 2)
+        
+        valuations[stock] = {
+            "market_price": market_price,
+            "intrinsic_value": intrinsic_val,
+            "margin_of_safety": margin_of_safety
+        }
+        print(f"   └─ {stock}: Price = ₹{market_price} | DCF Target = ₹{intrinsic_val} | Margin = {margin_of_safety}%")
+        
+    return {
+        "valuation_results": valuations,
+        "messages": state["messages"] + ["Valuation models calculated using live market prices."]
+    }
+
+def macro_news_agent_node(state: PortfolioState):
+    """Fetches live financial RSS feeds and uses Ollama to extract market sentiment."""
+    print("\n--- [Macro News Agent] Scanning global & Indian financial RSS feeds ---")
+
+    recent_headlines = fetch_macro_headlines()
+            
+    # Fallback simulation headlines if network is blocked
+    if not recent_headlines:
+        recent_headlines = [
+            "RBI hints at stable interest rates in upcoming monetary policy",
+            "FII inflows pick up pace across Indian equities",
+            "Manufacturing sector sees robust Q3 growth momentum"
+        ]
+
+    print(f"   └─ Fetched {len(recent_headlines)} recent market headlines. Analyzing via Ollama...")
+    
+    headlines_text = "\n".join([f"- {h}" for h in recent_headlines])
+    prompt = (
+        f"You are an expert macroeconomic strategist analyzing current Indian market conditions:\n{headlines_text}\n\n"
+        "Provide a concise 1-2 sentence macro summary highlighting key growth opportunities, sectoral tailwinds, or emerging risks. "
+        "Do not just say 'None'—extract the prevailing market sentiment."
+    )
+    
+    response = llm.invoke([HumanMessage(content=prompt)])
+    analysis = response.content.strip()
+    
+    print(f"   └─ Macro Scan Result: {analysis}")
+    
+    return {
+        "macro_threats_detected": [analysis],
+        "messages": state["messages"] + [f"Macro News Agent summary: {analysis}"]
+    }
+
+def evaluate_stock_risk(sector: str, debt_to_equity: float, icr: float, beta: float) -> tuple[bool, str]:
+    """Applies institutional standards for financials and dual D/E + ICR safety checks for non-financials."""
+    sector_lower = sector.lower()
+    
+    # 1. Banks & Financial Services (Exempt from D/E and ICR; rely on beta and capital buffers)
+    if any(k in sector_lower for k in ["financial", "bank", "nbfc", "insurance"]):
+        if beta and beta > 1.8:
+            return True, f"High market volatility beta for Financial stock ({round(beta, 2)} > 1.8)"
+        return False, "SAFE (Financial Institutional Standards Applied)"
+    
+    # 2. Non-Financial Companies: Dual Solvency Check (D/E ceiling + Minimum ICR)
+    
+    # Set sector-specific maximum Debt-to-Equity ceilings (accommodating leases & capex)
+    if any(k in sector_lower for k in ["industrial", "auto", "aviation", "consumer cyclical", "retail", "real estate", "utilities", "power"]):
+        MAX_ALLOWED_DEBT_TO_EQUITY = 500.0  # 500% max for capital/lease-heavy sectors
+    elif any(k in sector_lower for k in ["basic materials", "materials", "technology", "communication"]):
+        MAX_ALLOWED_DEBT_TO_EQUITY = 300.0  # 300% max for hardware/materials
+    else:
+        MAX_ALLOWED_DEBT_TO_EQUITY = 180.0  # 180% strict max for asset-light software/FMCG
+
+    # Rule A: Check if total debt load is dangerously high
+    if debt_to_equity > MAX_ALLOWED_DEBT_TO_EQUITY:
+        return True, f"Excessive Debt-to-Equity for {sector} ({round(debt_to_equity, 2)}% > {MAX_ALLOWED_DEBT_TO_EQUITY}% limit)"
+
+    # Rule B: Check if operating earnings comfortably cover interest/lease expenses
+    MIN_REQUIRED_ICR = 1.5
+    if icr < MIN_REQUIRED_ICR:
+        return True, f"Insolvent Debt Servicing: Interest Coverage Ratio is too low ({icr}x < {MIN_REQUIRED_ICR}x required)"
+        
+    # Rule C: Volatility Check
+    if beta and beta > 1.8:
+        return True, f"High Volatility Beta ({round(beta, 2)} > 1.8)"
+        
+    return False, "SAFE"
+
+def risk_management_node(state: PortfolioState):
+    """Enforces Margin of Safety, sector caps, and uses structured JSON reasoning for LLM risk checks."""
+    print("\n--- [4. Risk Management Agent] Enforcing Margin of Safety, Macro AI & ICR Rules ---")
+    
+    sector_candidates = defaultdict(list)
+    MAX_STOCKS_PER_SECTOR = 2
+    
+    # Extract macro summary
+    macro_threats = state.get("macro_threats_detected", [])
+    threats_text = " ".join(macro_threats) if macro_threats else "Market is stable with normal consolidation."
+    
+    print(f"   └─ Macro News Context: {threats_text}")
+
+    for stock, data in state["valuation_results"].items():
+        margin = data["margin_of_safety"]
+
+        # Rule 1: Margin of Safety threshold
+        if margin < 10.0:
+            print(f"   └─ ❌ {stock} REJECTED (Margin of Safety {margin}% < 10%)")
+            continue
+
+        # Rule 2: Read cached metadata from state (Zero extra I/O)
+        meta = state["stock_metadata"].get(stock, {})
+        sector = meta.get("sector", "General")
+        debt_to_equity = meta.get("debt_to_equity", 0.0)
+        icr = meta.get("icr", 2.0)
+        beta = meta.get("beta", 1.0)
+
+        # Rule 3: Advanced ICR & Financial Health Check
+        is_unhealthy, health_reason = evaluate_stock_risk(sector, debt_to_equity, icr, beta)
+        if is_unhealthy:
+            print(f"   └─ ⚠️ VETOED (Balance Sheet): {stock} ({sector}) -> Reason: {health_reason}")
+            continue
+
+        # Rule 4: Structured System & User Prompts for qwen2.5:3b
+        system_prompt = (
+            "You are a disciplined quantitative risk analyst for an Indian Mutual Fund.\n"
+            "Your job is to assess if macro market news contains a DIRECT, SEVERE threat (such as immediate government bans, major fraud, or extreme industry collapses) to a specific stock.\n"
+            "DO NOT flag normal market consolidation, cooling volatility, routine Q2 earnings, or mild market corrections as threats.\n"
+            "You MUST respond ONLY with a valid JSON object in this exact format:\n"
+            '{"status": "SAFE", "reason": "brief reason"}\n'
+            'or\n'
+            '{"status": "THREATENED", "reason": "brief reason"}'
+        )
+        
+        user_prompt = (
+            f"Stock: {stock}\n"
+            f"Sector: {sector}\n"
+            f"Macro News Summary: {threats_text}\n\n"
+            "Evaluate if this macro news represents an explicit, severe threat to this specific stock."
+        )
+
+        try:
+            # Use SystemMessage + HumanMessage to guide qwen2.5:3b strictly
+            response = llm.invoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt)
+            ])
+            
+            # Clean response text to extract JSON
+            clean_text = response.content.strip()
+            if "```json" in clean_text:
+                clean_text = clean_text.split("```json")[1].split("```")[0].strip()
+            elif "```" in clean_text:
+                clean_text = clean_text.split("```")[1].strip()
+
+            parsed = json.loads(clean_text)
+            status = parsed.get("status", "SAFE").upper()
+            reason = parsed.get("reason", "")
+
+        except Exception:
+            # Fallback for small LLM parsing errors: default to SAFE if no explicit JSON error
+            status = "SAFE"
+            reason = "Default approval (No explicit severe JSON threat detected)."
+
+        # Check verdict
+        if status == "THREATENED":
+            print(f"   └─ ⚠️ VETOED BY RISK AGENT: {stock} ({sector}) -> Reason: {reason}")
+            continue
+
+        # Append to qualified candidate pool if SAFE
+        sector_candidates[sector].append({
+            "stock": stock,
+            "margin_of_safety": margin,
+            "market_price": data["market_price"],
+            "intrinsic_value": data["intrinsic_value"]
+        })
+        print(f"   └─ ✅ {stock} PASSED Risk Evaluation in '{sector}' (Margin: {margin}%)")
+
+    # Step 5: Pick Best Two per Sector (Sorted by Margin of Safety)
+    approved = []
+    final_sector_summary = {}
+
+    print("\n   --- Selecting Top Performers per Sector ---")
+    for sector, candidates in sector_candidates.items():
+        candidates.sort(key=lambda x: x["margin_of_safety"], reverse=True)
+        best_candidates = candidates[:MAX_STOCKS_PER_SECTOR]
+        
+        final_sector_summary[sector] = len(best_candidates)
+        for item in best_candidates:
+            stock_name = item["stock"]
+            approved.append(stock_name)
+            print(f"   └─ 🏆 APPROVED FOR PORTFOLIO: {stock_name} ({sector})")
+
+    print(f"\n   └─ Final Diversified & LLM-Vetted Portfolio: {final_sector_summary}")
+    return {
+        "risk_approved_stocks": approved,
+        "messages": state["messages"] + [f"Risk Agent completed JSON risk evaluation. Final portfolio: {approved}"]
+    }
+

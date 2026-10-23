@@ -1,0 +1,51 @@
+# ==========================================
+# 1. ENVIRONMENT & SECRETS (Never commit API keys!)
+# ==========================================
+.env
+
+# ==========================================
+# 2. PYTHON & VIRTUAL ENVIRONMENTS
+# ==========================================
+.venv/
+env/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# ==========================================
+# 3. LOCAL DATABASES & STORAGE
+# ==========================================
+portfolio_manager.db
+*.sqlite3
+
+# ==========================================
+# 4. TESTING & CODE COVERAGE
+# ==========================================
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+
+# ==========================================
+# 5. PRE-COMMIT & LINTER CACHES
+# ==========================================
+.cache/
+.pre-commit-config.yaml~
+
+# ==========================================
+# 6. IDEs & OPERATING SYSTEM JUNK
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
