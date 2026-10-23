@@ -1,1 +1,1 @@
-[![codecov](https://codecov.io/gh/sumansaurabh-web/nse-portfolio-manager/branch/main/graph/badge.svg)](https://codecov.io/gh/sumansaurabh-web/nse-portfolio-manager)
+[![codecov](https://codecov.io/github/sumansaurabh-web/nse-portfolio-manager/graph/badge.svg?token=CAWKO176GL)](https://codecov.io/github/sumansaurabh-web/nse-portfolio-manager)
