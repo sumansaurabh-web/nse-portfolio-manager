@@ -2,44 +2,38 @@ name: Run Pytest Suite & Coverage
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: [ main, master ]
 
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout repository code
-      - name: Checkout Code
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      # 2. Set up Python environment
-      - name: Set up Python 3.10
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.12"
 
-      # 3. Install Astral 'uv' package manager
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      # 4. Install project dependencies using uv
-      - name: Install Dependencies
-        run: |
-          uv sync --all-extras --dev
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
 
-      # 5. Run pytest with coverage reporting
       - name: Run Pytest with Coverage
-        run: |
-          uv run pytest --cov=agent_system --cov-report=xml
+        run: uv run pytest --cov=agent_system --cov-report=xml
+        env:
+          OPENAI_API_KEY: "dummy-key-for-ci"
 
-      # 6. Upload coverage metrics to Codecov
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
         with:
           file: ./coverage.xml
           fail_ci_if_error: false
         env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}  # Only required if repo is private
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
