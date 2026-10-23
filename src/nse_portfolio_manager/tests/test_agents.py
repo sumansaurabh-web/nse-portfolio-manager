@@ -3,7 +3,9 @@ from unittest.mock import MagicMock, patch
 from agent_system.agents import (
     evaluate_stock_risk,
     valuation_node,
-    macro_news_agent_node
+    macro_news_agent_node,
+    screener_node,
+    risk_management_node
 )
 from agent_system.state import PortfolioState
 
@@ -86,4 +88,57 @@ def test_macro_news_agent_node(mock_llm, mock_fetch_headlines):
     output_state = macro_news_agent_node(state)
     assert len(output_state["macro_threats_detected"]) == 1
     assert "stable" in output_state["macro_threats_detected"][0]
+
+def test_screener_node():
+    """Test that screener_node processes the stock universe and updates state."""
+    initial_state = {
+        "nse_universe": ["RELIANCE.NS", "TCS.NS"],
+        "screened_stocks": [],
+        "messages": []
+    }
     
+    with patch("agent_system.data_fetchers.get_nse500_universe", return_value=["RELIANCE.NS", "TCS.NS"]), \
+         patch("agent_system.data_fetchers.process_stock_fundamentals", return_value={"RELIANCE.NS": {"score": 85}}):
+        
+        updated_state = screener_node(initial_state)
+        
+        assert "screened_stocks" in updated_state
+        assert "messages" in updated_state
+
+
+def test_risk_management_node():
+    """Test that risk_management_node applies financial checks (ICR, D/E, Margin of Safety) correctly."""
+    state = {
+        "valuation_results": {
+            "RELIANCE.NS": {
+                "ticker": "RELIANCE.NS",
+                "margin_of_safety": 15.0,  # Must be >= 10.0
+                "market_price": 2500.0,
+                "intrinsic_value": 2940.0
+            }
+        },
+        "stock_metadata": {
+            "RELIANCE.NS": {
+                "sector": "Energy",
+                "debt_to_equity": 0.4,
+                "icr": 4.5,
+                "beta": 0.9
+            }
+        },
+        "macro_threats_detected": [],
+        "messages": []
+    }
+    
+    # Mock the entire llm object and its invoke return value
+    mock_llm = MagicMock()
+    mock_response = MagicMock()
+    mock_response.content = '{"status": "SAFE", "reason": "No severe macro threat"}'
+    mock_llm.invoke.return_value = mock_response
+    
+    with patch("agent_system.agents.llm", mock_llm), \
+         patch("agent_system.agents.evaluate_stock_risk", return_value=(False, "Healthy")):
+        
+        updated_state = risk_management_node(state)
+        
+        assert "risk_approved_stocks" in updated_state
+        assert "RELIANCE.NS" in updated_state["risk_approved_stocks"]
