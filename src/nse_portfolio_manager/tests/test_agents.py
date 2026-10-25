@@ -5,6 +5,7 @@ from agent_system.agents import (
     valuation_node,
     macro_news_agent_node,
     screener_node,
+    technical_analyst_node,
     risk_management_node
 )
 from agent_system.state import PortfolioState
@@ -33,38 +34,43 @@ def test_evaluate_stock_risk_high_beta():
     assert is_vetoed is True
     assert "High Volatility Beta" in reason
 
-@patch("agent_system.agents.llm")
-def test_valuation_node(mock_llm):
-    """Test valuation agent computes margin of safety correctly."""
-    mock_response = MagicMock()
-    mock_response.content = "3000"
-    mock_llm.invoke.return_value = mock_response
-
-    state: PortfolioState = {
-        "nse_universe": ["TCS"],
-        "screened_stocks": ["TCS"],
+@patch("agent_system.agents.calculate_dcf_valuation")
+def test_valuation_node(mock_calc_dcf):
+    """Test the valuation analyst node using the mathematical DCF calculation."""
+    mock_calc_dcf.return_value = {
+        "market_price": 1000.0,
+        "intrinsic_value": 1400.0,
+        "margin_of_safety": 40.0,
+        "status": "Success"
+    }
+    
+    sample_state = {
+        "nse_universe": ["TCS", "INFY"],
         "stock_metadata": {
-            "TCS": {
-                "market_price": 2000.0,
-                "sector": "Technology",
-                "pe_ratio": 25.0,
-                "market_cap": 100_000_000_000,
-                "beta": 0.9,
-                "icr": 10.0,
-                "total_debt": 1000,
-                "debt_to_equity": 20.0
+            "TCS":{
+                "market_price":1000.0,
+                "shares_outstanding":3617615176,
+                "net_income":4921000000000
+            },
+            "INFY":{
+                "market_price":1000.0,
+                "shares_outstanding":3617615176,
+                "net_income":4921000000000
             }
         },
-        "valuation_results": {},
-        "macro_threats_detected": [],
-        "risk_approved_stocks": [],
+        "screened_stocks": ["TCS", "INFY"],
         "messages": []
     }
-
-    output_state = valuation_node(state)
-    valuations = output_state["valuation_results"]
-    assert valuations["TCS"]["intrinsic_value"] == 3000.0
-    assert valuations["TCS"]["margin_of_safety"] == 50.0
+    
+    result = valuation_node(sample_state)
+    
+    # Assertions
+    assert "valuation_results" in result
+    assert "TCS" in result["valuation_results"]
+    assert "INFY" in result["valuation_results"]
+    assert result["valuation_results"]["TCS"]["margin_of_safety"] == 40.0
+    assert result["valuation_results"]["TCS"]["market_price"] == 1000.0
+    assert len(result["messages"]) > len(sample_state["messages"])
 
 @patch("agent_system.agents.fetch_macro_headlines")
 @patch("agent_system.agents.llm")
@@ -142,3 +148,26 @@ def test_risk_management_node():
         
         assert "risk_approved_stocks" in updated_state
         assert "RELIANCE.NS" in updated_state["risk_approved_stocks"]
+
+def test_technical_analyst_node():
+    state = {
+        "valuation_results": {
+            "RELIANCE.NS": {"ticker": "RELIANCE.NS", "margin_of_safety": 15.0},
+            "WEAK.NS": {"ticker": "WEAK.NS", "margin_of_safety": 20.0}
+        },
+        "messages": []
+    }
+    
+    mock_tech_data = {
+        "RELIANCE.NS": {"technical_passed": True, "reason": "Above 200 SMA"},
+        "WEAK.NS": {"technical_passed": False, "reason": "Below 200 SMA"}
+    }
+    
+    def mock_fetch(ticker):
+        return mock_tech_data[ticker]
+        
+    with patch("agent_system.agents.fetch_technical_indicators", side_effect=mock_fetch):
+        updated_state = technical_analyst_node(state)
+        
+        assert "RELIANCE.NS" in updated_state["valuation_results"]
+        assert "WEAK.NS" not in updated_state["valuation_results"]

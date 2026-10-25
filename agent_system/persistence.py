@@ -1,7 +1,7 @@
 import os
 import sqlite3
 import smtplib
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -138,4 +138,35 @@ def send_email_notification(final_state: dict):
 
     except Exception as e:
         print(f"   └─ ❌ Failed to send email: {e}")
+
+def get_latest_portfolio_if_locked(db_path: str = "portfolio_manager.db", holding_days: int = 7) -> dict:
+    """
+    Checks if a portfolio was saved within the last `holding_days`.
+    Returns the locked portfolio if within the window, otherwise indicates a refresh is needed.
+    """
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
     
+    cursor.execute("""
+            CREATE TABLE IF NOT EXISTS portfolio_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT,
+                approved_stocks TEXT,
+                macro_summary TEXT
+            )
+        """)
+    
+    cursor.execute('SELECT timestamp, approved_stocks FROM portfolio_runs ORDER BY id DESC LIMIT 1')
+    row = cursor.fetchone()
+    conn.close()
+    
+    if row:
+        last_timestamp = datetime.fromisoformat(row[0])
+        if datetime.now() - last_timestamp < timedelta(days=holding_days):
+            print(f"\n--- [Holding Period Lock] Active portfolio from {row[0]} is locked for {holding_days} days. ---")
+            return {
+                "locked": True,
+                "tickers": [item.strip() for item in row[1].split(",")] if row[1] else []
+            }
+            
+    return {"locked": False, "tickers": []}

@@ -46,7 +46,7 @@ def process_stock_fundamentals(ticker: str) -> str:
         info = stock.info
         fast = stock.fast_info
 
-        market_price = fast.get("lastPrice") or info.get("currentPrice") or stock.history(period="1d")["Close"].iloc[-1] or 1000.0
+        market_price = fast.get("lastPrice") or info.get("currentPrice") or stock.history(period="1d")["Close"].iloc[-1] or info.get("regularMarketPrice", 0.0) or 1000.0
         pe_ratio = fast.get("trailingPE") or info.get("trailingPE") or 20.0
         market_cap = fast.get("marketCap") or info.get("marketCap") or 0
         sector = info.get("sector", "General")
@@ -62,6 +62,22 @@ def process_stock_fundamentals(ticker: str) -> str:
         interest_expense = info.get("interestExpense", total_debt * 0.08 if total_debt else 1.0)
         icr = round(ebitda / interest_expense, 2) if interest_expense > 0 else 5.0
 
+        shares_outstanding = info.get("sharesOutstanding")
+        if not shares_outstanding or shares_outstanding <= 0:
+            shares_outstanding = 1e9  # Conservative fallback proxy
+
+        # Fetch financial statements for net income / cash flow
+        financials = stock.financials
+        net_income = 0.0
+        if financials is not None and not financials.empty:
+            for row_name in ["Net Income", "Net Income Common Stockholders", "Net Income From Continuing Operation"]:
+                if row_name in financials.index:
+                    net_income = float(financials.loc[row_name].iloc[0])
+                    break
+
+        if net_income <= 0:
+            net_income = 5e8  # Fallback baseline proxy if financials are sparse
+        
         # Quantitative Screening Criteria:
         # 1. PE Ratio between 5 and 35 (Reasonably valued)
         # 2. Market Cap > 1,000 Crore INR (10 Billion INR)
@@ -77,7 +93,9 @@ def process_stock_fundamentals(ticker: str) -> str:
                     "beta": beta,
                     "icr": icr,  # Interest Coverage Ratio
                     "total_debt": total_debt,
-                    "debt_to_equity": round(float(debt_to_equity), 2)
+                    "debt_to_equity": round(float(debt_to_equity), 2),
+                    "shares_outstanding" : shares_outstanding,
+                    "net_income":net_income
                 }
             }
     except Exception:
@@ -99,3 +117,62 @@ def fetch_macro_headlines() -> List[str]:
         except Exception:
             pass
     return recent_headlines
+
+def fetch_technical_indicators(ticker: str) -> dict:
+    """Fetches historical price data and computes 200 SMA, 50 SMA, RSI, and golden alignment."""
+    formatted_ticker = ticker if ticker.endswith(".NS") else f"{ticker}.NS"
+    
+    try:
+        df = yf.download(formatted_ticker, period="1y", interval="1d", progress=False)
+        if df.empty or len(df) < 200:
+            return {"technical_passed": True, "reason": f"Insufficient price history for {formatted_ticker}"}
+        
+        # Robustly extract 1D Close price series regardless of yfinance multi-index format
+        if isinstance(df.columns, pd.MultiIndex):
+            if ('Close', formatted_ticker) in df.columns:
+                close = df[('Close', formatted_ticker)]
+            else:
+                close = df['Close'].iloc[:, 0]
+        else:
+            close = df['Close']
+            if isinstance(close, pd.DataFrame):
+                close = close.iloc[:, 0]
+                
+        # Convert explicitly to a clean 1D float Series
+        close = pd.Series(close).dropna().astype(float)
+        if len(close) < 200:
+            return {"technical_passed": True, "reason": f"Insufficient valid close prices for {formatted_ticker}"}
+        
+        # Calculate Moving Averages as pure Python floats
+        sma_200 = float(close.rolling(window=200).mean().iloc[-1])
+        sma_50 = float(close.rolling(window=50).mean().iloc[-1])
+        current_price = float(close.iloc[-1])
+        
+        # Calculate RSI (14-day) safely
+        delta = close.diff()
+        gain = delta.where(delta > 0, 0.0).rolling(window=14).mean()
+        loss = (-delta.where(delta < 0, 0.0)).rolling(window=14).mean()
+        
+        rs = gain / loss
+        rsi_series = 100 - (100 / (1 + rs))
+        rsi = float(rsi_series.iloc[-1])
+        
+        # Technical Rules & Golden Alignment Verification
+        above_200_sma = current_price >= sma_200
+        golden_alignment = sma_50 >= sma_200  # 50 SMA above or equal to 200 SMA
+        healthy_rsi = 35.0 <= rsi <= 70.0
+        
+        passed = bool(above_200_sma and golden_alignment and healthy_rsi)
+        reason = f"Ticker: {formatted_ticker}, Price: {current_price:.2f}, 50-SMA: {sma_50:.2f}, 200-SMA: {sma_200:.2f}, RSI: {rsi:.1f}"
+        
+        return {
+            "technical_passed": passed,
+            "current_price": current_price,
+            "sma_50": sma_50,
+            "sma_200": sma_200,
+            "rsi": rsi,
+            "reason": reason
+        }
+    except Exception as e:
+        return {"technical_passed": True, "reason": f"Fetch error for {formatted_ticker} ({str(e)}), defaulting to pass"}
+    

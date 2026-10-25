@@ -5,7 +5,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from langchain_core.messages import SystemMessage,HumanMessage
 from agent_system.config import llm
 from agent_system.state import PortfolioState
-from agent_system.data_fetchers import process_stock_fundamentals, fetch_macro_headlines
+from agent_system.data_fetchers import (
+    process_stock_fundamentals,
+    fetch_macro_headlines,
+    fetch_technical_indicators
+    )
+from agent_system.valuation import calculate_dcf_valuation
 
 def screener_node(state: PortfolioState):
     """Multi-threaded quantitative stock screener processing all NSE 500 candidates."""
@@ -46,33 +51,20 @@ def screener_node(state: PortfolioState):
 def valuation_node(state: PortfolioState):
     print("\n--- [2. Valuation Agent] Computing intrinsic valuation models ---")
     valuations = {}
-    
     for stock in state["screened_stocks"]:
-        market_price = state["stock_metadata"][stock]["market_price"]
-        
-        prompt = (
-            f"As a valuation analyst, estimate a reasonable Discounted Cash Flow (DCF) "
-            f"intrinsic value per share for Indian equity '{stock}' given its current price is ₹{market_price}. "
-            "Reply strictly with a single estimated numeric value representing the intrinsic price in rupees (e.g. 1450)."
-        )
-        
-        response = llm.invoke([HumanMessage(content=prompt)])
-        
-        try:
-            import re
-            numbers = re.findall(r"\d+\.?\d*", response.content)
-            intrinsic_val = float(numbers[0]) if numbers else market_price * 1.15
-        except Exception:
-            intrinsic_val = round(market_price * 1.18, 2)
-            
-        margin_of_safety = round(((intrinsic_val - market_price) / market_price) * 100, 2)
-        
-        valuations[stock] = {
-            "market_price": market_price,
-            "intrinsic_value": intrinsic_val,
-            "margin_of_safety": margin_of_safety
-        }
-        print(f"   └─ {stock}: Price = ₹{market_price} | DCF Target = ₹{intrinsic_val} | Margin = {margin_of_safety}%")
+        meta = state["stock_metadata"].get(stock, {})
+        market_price=meta.get("market_price")
+        shares_outstanding=meta.get("shares_outstanding")
+        net_income=meta.get("net_income")
+        dcf_metrics = calculate_dcf_valuation(market_price, shares_outstanding, net_income)
+
+        if dcf_metrics["status"] == "Success" and dcf_metrics["market_price"] > 0:
+            print(f"   └─ 📊 {stock} — Market: ₹{dcf_metrics['market_price']:.2f} | DCF Target: ₹{dcf_metrics['intrinsic_value']:.2f} | MoS: {dcf_metrics['margin_of_safety']:.2f}%")
+            valuations[stock] = dcf_metrics
+        else:
+            print(f"   └─ ⚠️ {stock} — Skipping valuation ({dcf_metrics['status']})")
+
+        print(f"   └─ {stock}: Price = ₹{dcf_metrics["market_price"]} | DCF Target = ₹{dcf_metrics["intrinsic_value"]} | Margin = {dcf_metrics["margin_of_safety"]}%")
         
     return {
         "valuation_results": valuations,
@@ -146,6 +138,26 @@ def evaluate_stock_risk(sector: str, debt_to_equity: float, icr: float, beta: fl
         return True, f"High Volatility Beta ({round(beta, 2)} > 1.8)"
         
     return False, "SAFE"
+
+def technical_analyst_node(state: PortfolioState):
+    """Filters candidate stocks based on momentum, RSI, 200 SMA, and 50/200 SMA Golden alignment."""
+    print("\n--- [3.5 Technical Analyst Agent] Verifying Trend & Golden Alignment ---")
+    
+    tech_passed_stocks = {}
+    
+    for ticker, data in state.get("valuation_results", {}).items():
+        tech_metrics = fetch_technical_indicators(ticker)
+        
+        if tech_metrics["technical_passed"]:
+            print(f"   └─ ✅ {ticker} PASSED Technical Check ({tech_metrics['reason']})")
+            tech_passed_stocks[ticker] = {**data, "technical_data": tech_metrics}
+        else:
+            print(f"   └─ ❌ {ticker} REJECTED on Technical / Death Cross Breakdown ({tech_metrics['reason']})")
+            
+    return {
+        "valuation_results": tech_passed_stocks,
+        "messages": state.get("messages", []) + [f"Technical Analyst (with Golden Cross check) passed {len(tech_passed_stocks)} candidates."]
+    }
 
 def risk_management_node(state: PortfolioState):
     """Enforces Margin of Safety, sector caps, and uses structured JSON reasoning for LLM risk checks."""

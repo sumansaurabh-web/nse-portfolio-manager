@@ -10,6 +10,8 @@ class StockData(TypedDict):
     icr: float
     total_debt: float
     debt_to_equity: float
+    shares_outstanding:float
+    net_income: float
 
 # 2. Define State
 class PortfolioState(TypedDict):

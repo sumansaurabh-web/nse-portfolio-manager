@@ -1,9 +1,17 @@
 from datetime import datetime
 from agent_system.data_fetchers import get_nse500_universe
 from agent_system.graph import app
+from agent_system.persistence import get_latest_portfolio_if_locked
 
 def run_portfolio_job():
     """Wrapper function to execute the complete multi-agent workflow."""
+
+    # 1. Check 7-day holding lock first
+    lock_status = get_latest_portfolio_if_locked()
+    if lock_status["locked"]:
+        print(f"Holding locked! Active tickers: {lock_status['tickers']}")
+        return lock_status["tickers"]
+    
     nse_500_tickers = get_nse500_universe()  # Adjust limit or remove for full 500
     
     initial_state = {
