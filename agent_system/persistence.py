@@ -140,7 +140,7 @@ def send_email_notification(final_state: dict):
     except Exception as e:
         print(f"   └─ ❌ Failed to send email: {e}")
 
-def get_latest_portfolio_if_locked(db_path: str = "portfolio_manager.db", holding_days: int = 0) -> dict:
+def get_latest_portfolio_if_locked(db_path: str = "portfolio_manager.db", holding_days: int = 7) -> dict:
     """
     Checks if a portfolio was saved within the last `holding_days`.
     Returns the locked portfolio if within the window, otherwise indicates a refresh is needed.
