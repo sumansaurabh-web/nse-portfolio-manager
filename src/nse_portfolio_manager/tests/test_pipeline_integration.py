@@ -1,9 +1,11 @@
 import os
 import pytest
+from unittest.mock import MagicMock,patch
 from agent_system.graph import app
 from agent_system.persistence import get_latest_portfolio_if_locked
 
-def test_portfolio_pipeline_graph_execution(tmp_path):
+@patch("agent_system.agents.llm")
+def test_portfolio_pipeline_graph_execution(mock_llm,tmp_path):
     """
     Test the full refactored LangGraph workflow with state mocking 
     and path isolation for SQLite persistence.
@@ -11,7 +13,12 @@ def test_portfolio_pipeline_graph_execution(tmp_path):
     # 1. Setup isolated temporary database path
     db_file = tmp_path / "test_portfolio.db"
     db_path = str(db_file)
+
+    # 2. Mock the LLM instance response behavior
+    mock_response = mock_llm.invoke.return_value
+    mock_response.content = "Mocked LLM risk analysis success"
     
+
     # 3. Construct mocked initial state representing 
     # output coming from valuation analyst & data fetchers
     initial_state = {
