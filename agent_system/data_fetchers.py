@@ -46,7 +46,7 @@ def process_stock_fundamentals(ticker: str) -> str:
         info = stock.info
         fast = stock.fast_info
 
-        market_price = fast.get("lastPrice") or info.get("currentPrice") or stock.history(period="1d")["Close"].iloc[-1] or info.get("regularMarketPrice", 0.0) or 1000.0
+        market_price = fast.get("lastPrice") or info.get("currentPrice") or stock.history(period="1d")["Close"].iloc[-1] or info.get("regularMarketPrice", 1000.0)
         pe_ratio = fast.get("trailingPE") or info.get("trailingPE") or 20.0
         market_cap = fast.get("marketCap") or info.get("marketCap") or 0
         sector = info.get("sector", "General")

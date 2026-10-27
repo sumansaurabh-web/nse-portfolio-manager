@@ -19,6 +19,12 @@ class PortfolioState(TypedDict):
     screened_stocks: List[str]
     stock_metadata: dict[str, StockData] # Cached memory payload
     valuation_results: dict
+    technical_results: dict
     macro_threats_detected: List[str]
     risk_approved_stocks: List[str]
+    selected_portfolio_stocks: List[str]
+    db_path: str
+    top_n: int
+    hysteresis_buffer_pct: float
+    max_per_sector: int
     messages: List[str]

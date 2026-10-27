@@ -115,7 +115,7 @@ def test_screener_node():
 def test_risk_management_node():
     """Test that risk_management_node applies financial checks (ICR, D/E, Margin of Safety) correctly."""
     state = {
-        "valuation_results": {
+        "technical_results": {
             "RELIANCE.NS": {
                 "ticker": "RELIANCE.NS",
                 "margin_of_safety": 15.0,  # Must be >= 10.0
@@ -169,5 +169,5 @@ def test_technical_analyst_node():
     with patch("agent_system.agents.fetch_technical_indicators", side_effect=mock_fetch):
         updated_state = technical_analyst_node(state)
         
-        assert "RELIANCE.NS" in updated_state["valuation_results"]
-        assert "WEAK.NS" not in updated_state["valuation_results"]
+        assert "RELIANCE.NS" in updated_state["technical_results"]
+        assert "WEAK.NS" not in updated_state["technical_results"]

@@ -19,8 +19,14 @@ def run_portfolio_job():
         "screened_stocks": [],
         "stock_metadata": {},
         "valuation_results": {},
+        "technical_results":{},
         "macro_threats_detected": [],
         "risk_approved_stocks": [],
+        "selected_portfolio_stocks": [],
+        "db_path": "portfolio_manager.db",
+        "top_n": 20,
+        "hysteresis_buffer_pct": 0.10,
+        "max_per_sector":3,
         "messages": []
     }
     
@@ -29,7 +35,7 @@ def run_portfolio_job():
     print("=== Pipeline Execution Complete & Saved/Emailed ===\n")
 
     print("\n=== Pipeline Execution Summary ===")
-    print("Approved Investment Candidates:", final_state["risk_approved_stocks"])
+    print("Approved Investment Candidates:", final_state["selected_portfolio_stocks"])
     print("\nExecution History:")
     for log in final_state["messages"]:
             print(f" - {log}")

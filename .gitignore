@@ -33,6 +33,7 @@ coverage.xml
 htmlcov/
 .tox/
 .nox/
+test_portfolio.db
 
 # ==========================================
 # 5. PRE-COMMIT & LINTER CACHES

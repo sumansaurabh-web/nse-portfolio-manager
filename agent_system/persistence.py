@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
-def save_run_to_sqlite(final_state: dict, db_path: str = "portfolio_manager.db"):
+def save_run_to_sqlite(final_state: dict):
     """Creates SQLite tables and persists daily portfolio runs and agent logs."""
+    db_path=final_state.get("db_path")
     print(f"\n--- [Persistence Agent] Saving portfolio run to SQLite database ({db_path}) ---")
-    
+
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
     
@@ -46,7 +47,7 @@ def save_run_to_sqlite(final_state: dict, db_path: str = "portfolio_manager.db")
     """)
     
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    approved_str = ", ".join(final_state.get("risk_approved_stocks", []))
+    approved_str = ", ".join(final_state.get("selected_portfolio_stocks", []))
     macro_summary = " ".join(final_state.get("macro_threats_detected", ["None"]))
     
     # Insert main run summary
@@ -86,7 +87,7 @@ def send_email_notification(final_state: dict):
         print("   └─ ⚠️ Warning: Email credentials missing in .env. Skipping email dispatch.")
         return 
 
-    approved_stocks = final_state.get("risk_approved_stocks", [])
+    approved_stocks = final_state.get("selected_portfolio_stocks", [])
     macro_summary = " ".join(final_state.get("macro_threats_detected", ["No macro threats reported."]))
     valuations = final_state.get("valuation_results", {})
 
@@ -139,7 +140,7 @@ def send_email_notification(final_state: dict):
     except Exception as e:
         print(f"   └─ ❌ Failed to send email: {e}")
 
-def get_latest_portfolio_if_locked(db_path: str = "portfolio_manager.db", holding_days: int = 7) -> dict:
+def get_latest_portfolio_if_locked(db_path: str = "portfolio_manager.db", holding_days: int = 0) -> dict:
     """
     Checks if a portfolio was saved within the last `holding_days`.
     Returns the locked portfolio if within the window, otherwise indicates a refresh is needed.

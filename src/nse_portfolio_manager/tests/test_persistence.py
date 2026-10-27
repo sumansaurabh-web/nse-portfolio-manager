@@ -6,24 +6,22 @@ from agent_system.graph import database_persistence_node, email_notification_nod
 
 def test_sqlite_persistence_and_node(tmp_path):
     """Test saving portfolio runs, valuations, and logs to SQLite database."""
-    d = tmp_path / "sub"
-    d.mkdir()
-    db_file = str(d / "test_portfolio.db")
 
     sample_state = {
-        "risk_approved_stocks": ["TCS", "INFY"],
+        "selected_portfolio_stocks": ["TCS", "INFY"],
         "macro_threats_detected": ["Market is bullish."],
         "valuation_results": {
             "TCS": {"market_price": 2000.0, "intrinsic_value": 2500.0, "margin_of_safety": 25.0}
         },
+        "db_path":"test_portfolio.db",
         "messages": ["Test log message"]
     }
 
-    # Save via persistence function
-    save_run_to_sqlite(sample_state, db_path=db_file)
+    # Test LangGraph node wrapper
+    node_output = database_persistence_node(sample_state)
 
     # Verify records were inserted in SQLite
-    conn = sqlite3.connect(db_file)
+    conn = sqlite3.connect("test_portfolio.db")
     cursor = conn.cursor()
     cursor.execute("SELECT approved_stocks FROM portfolio_runs")
     row = cursor.fetchone()
@@ -35,8 +33,6 @@ def test_sqlite_persistence_and_node(tmp_path):
     assert val_row[1] == 25.0
     conn.close()
 
-    # Test LangGraph node wrapper
-    node_output = database_persistence_node(sample_state,db_path=db_file)
     assert "SQLite" in node_output["messages"][-1]
 
 @patch("agent_system.persistence.smtplib.SMTP")
@@ -64,22 +60,22 @@ def test_holding_lock_when_no_previous_run(tmp_path):
 
 def test_holding_lock_active_within_7_days(tmp_path):
     """Test that an active portfolio saved recently is correctly recognized as locked."""
-    db_file = tmp_path / "test_portfolio.db"
     
     # Save a portfolio run with the current timestamp
     sample_state = {
-        "risk_approved_stocks": ["RELIANCE", "TCS"],
+        "selected_portfolio_stocks": ["RELIANCE", "TCS"],
         "macro_threats_detected": ["Market is bullish."],
         "valuation_results": {
             "TCS": {"market_price": 2000.0, "intrinsic_value": 2500.0, "margin_of_safety": 25.0}
         },
+        "db_path":str(tmp_path/"test_portfolio.db"),
         "messages": ["Test log message"]
     }
 
-    save_run_to_sqlite(sample_state, db_path=db_file)
+    save_run_to_sqlite(sample_state)
     
     # Check lock status immediately
-    result = get_latest_portfolio_if_locked(db_path=str(db_file), holding_days=7)
+    result = get_latest_portfolio_if_locked(db_path=str(tmp_path/"test_portfolio.db"), holding_days=7)
     
     assert result["locked"] is True
     assert result["tickers"] == ["RELIANCE", "TCS"]
