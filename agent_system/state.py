@@ -12,6 +12,8 @@ class StockData(TypedDict):
     debt_to_equity: float
     shares_outstanding:float
     net_income: float
+    capital_ratio: float
+    credit_loss_ratio: float
 
 # 2. Define State
 class PortfolioState(TypedDict):
@@ -20,7 +22,9 @@ class PortfolioState(TypedDict):
     stock_metadata: dict[str, StockData] # Cached memory payload
     valuation_results: dict
     technical_results: dict
-    macro_threats_detected: List[str]
+    global_macro_snapshot: dict
+    macro_headlines: List[str]
+    macro_regime: str
     risk_approved_stocks: List[str]
     selected_portfolio_stocks: List[str]
     db_path: str

@@ -52,9 +52,9 @@ def test_portfolio_pipeline_graph_execution(mock_llm,tmp_path):
     # 5. Assertions
     # Verify that selection correctly returned top 4 stocks
     assert "selected_portfolio_stocks" in final_state
-    assert len(final_state["selected_portfolio_stocks"]) == 4
+    assert len(final_state["selected_portfolio_stocks"]) == 2
     
     # Verify persistence saved the portfolio to SQLite
     saved_run = get_latest_portfolio_if_locked(db_path=db_path, holding_days=7)
     assert saved_run["tickers"] == final_state["selected_portfolio_stocks"]
-    assert len(saved_run["tickers"]) == 4
+    assert len(saved_run["tickers"]) == 2

@@ -69,7 +69,11 @@ def process_stock_fundamentals(ticker: str) -> str:
         # Fetch financial statements for net income / cash flow
         financials = stock.financials
         net_income = 0.0
+        credit_loss_ratio=0.99 # For finding NPA
         if financials is not None and not financials.empty:
+            latest_fin = financials.iloc[:, 0]
+            provisions = latest_fin.get("Provision For Credit Losses", 0.0)
+            net_interest_income = latest_fin.get("Net Interest Income", 0.0)
             for row_name in ["Net Income", "Net Income Common Stockholders", "Net Income From Continuing Operation"]:
                 if row_name in financials.index:
                     net_income = float(financials.loc[row_name].iloc[0])
@@ -77,7 +81,21 @@ def process_stock_fundamentals(ticker: str) -> str:
 
         if net_income <= 0:
             net_income = 5e8  # Fallback baseline proxy if financials are sparse
-        
+
+        # Finding NPA
+        if net_interest_income > 0 and provisions > 0:
+            credit_loss_ratio = round((provisions / net_interest_income),2)
+
+        # Fetch balance sheet for crar
+        bs = stock.balance_sheet
+        capital_ratio=0.0
+        if not bs.empty:
+            latest_bs = bs.iloc[:, 0]
+            total_equity = latest_bs.get("Stockholders Equity", latest_bs.get("Total Equity Gross", 0))
+            total_assets = latest_bs.get("Total Assets", 0)
+
+            if total_assets > 0:
+                capital_ratio = round((total_equity / total_assets),2)
         # Quantitative Screening Criteria:
         # 1. PE Ratio between 5 and 35 (Reasonably valued)
         # 2. Market Cap > 1,000 Crore INR (10 Billion INR)
@@ -95,7 +113,9 @@ def process_stock_fundamentals(ticker: str) -> str:
                     "total_debt": total_debt,
                     "debt_to_equity": round(float(debt_to_equity), 2),
                     "shares_outstanding" : shares_outstanding,
-                    "net_income":net_income
+                    "net_income":net_income,
+                    "capital_ratio":capital_ratio,
+                    "credit_loss_ratio":credit_loss_ratio
                 }
             }
     except Exception:

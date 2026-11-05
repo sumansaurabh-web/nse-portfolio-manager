@@ -13,6 +13,7 @@ from agent_system.data_fetchers import (
 from agent_system.valuation import calculate_dcf_valuation
 from agent_system.persistence import get_latest_portfolio_if_locked
 from agent_system.selection import select_candidates_with_hysteresis_and_sector_cap
+from agent_system.indicators import fetch_global_macro_indicators, fetch_macro_headlines
 
 def screener_node(state: PortfolioState):
     """Multi-threaded quantitative stock screener processing all NSE 500 candidates."""
@@ -104,14 +105,69 @@ def macro_news_agent_node(state: PortfolioState):
         "messages": state["messages"] + [f"Macro News Agent summary: {analysis}"]
     }
 
-def evaluate_stock_risk(sector: str, debt_to_equity: float, icr: float, beta: float) -> tuple[bool, str]:
+def macro_news_agent_node(state: PortfolioState) -> dict:
+    global_macro = fetch_global_macro_indicators()
+    headlines = fetch_macro_headlines()
+    
+    prompt = f"""
+    You are a senior macro-quantitative strategist for Indian Equities (NSE 500).
+    Analyze the following multi-source market intelligence and output your regime assessment.
+
+    CRITICAL REQUIREMENT:
+    - Output your final verdict on the very first line as exactly one of: REGIME: BULLISH, REGIME: NEUTRAL, or REGIME: BEARISH.
+    - Followed by your detailed analytical rationale.
+
+    [QUANTITATIVE GLOBAL PROXIES]
+    - Crude Oil (CL=F): {global_macro.get('crude_oil')}
+    - US 10-Year Treasury Yield (^TNX): {global_macro.get('us_10y_yield')}
+    - Dollar Index (DXY): {global_macro.get('dollar_index')}
+
+    [QUALITATIVE MARKET HEADLINES]
+    {headlines}
+    """
+
+    response = llm.invoke(prompt)
+    content = response.content.strip() if hasattr(response, "content") else str(response)
+    
+    # Simple regex or string parsing to extract regime
+    regime = "NEUTRAL"
+    if "REGIME: BEARISH" in content.upper():
+        regime = "BEARISH"
+    elif "REGIME: BULLISH" in content.upper():
+        regime = "BULLISH"
+        
+    return {
+        "messages": [f"Macro Scan Result: {content}"],
+        "global_macro_snapshot": global_macro,
+        "macro_headlines": headlines,
+        "macro_regime": regime  # Passed dynamically to downstream nodes
+    }
+
+def evaluate_stock_risk(macro_regime: str,sector: str, debt_to_equity: float, icr: float, beta: float, crar: float, net_npa:float) -> tuple[bool, str]:
     """Applies institutional standards for financials and dual D/E + ICR safety checks for non-financials."""
     sector_lower = sector.lower()
     
+    # Dynamic Threshold Adjustment based on Macro Regime
+    if macro_regime == "BEARISH":
+        min_crar = 18.0                # Higher capital adequacy required for banks
+        min_icr = 4.0                  # Higher interest coverage requirement
+        print("⚠️ Bearish Macro Detected: Tightening risk and leverage thresholds.")
+    elif macro_regime == "BULLISH":
+        min_crar = 14.0
+        min_icr = 2.5
+        print("🚀 Bullish Macro Detected: Standard risk parameters applied.")
+    else:
+        min_crar = 16.0
+        min_icr = 3.0
+
     # 1. Banks & Financial Services (Exempt from D/E and ICR; rely on beta and capital buffers)
     if any(k in sector_lower for k in ["financial", "bank", "nbfc", "insurance"]):
         if beta and beta > 1.8:
             return True, f"High market volatility beta for Financial stock ({round(beta, 2)} > 1.8)"
+        elif crar < min_crar:
+            return True, f"Capital adequacy required for banks when macro_regime is {macro_regime} then crar:{crar} >= min crar:{min_crar}"
+        elif net_npa > 2.5:
+            return True, f"Net NPA i.e. {net_npa} is above threshhold 2.5"
         return False, "SAFE (Financial Institutional Standards Applied)"
     
     # 2. Non-Financial Companies: Dual Solvency Check (D/E ceiling + Minimum ICR)
@@ -129,9 +185,8 @@ def evaluate_stock_risk(sector: str, debt_to_equity: float, icr: float, beta: fl
         return True, f"Excessive Debt-to-Equity for {sector} ({round(debt_to_equity, 2)}% > {MAX_ALLOWED_DEBT_TO_EQUITY}% limit)"
 
     # Rule B: Check if operating earnings comfortably cover interest/lease expenses
-    MIN_REQUIRED_ICR = 1.5
-    if icr < MIN_REQUIRED_ICR:
-        return True, f"Insolvent Debt Servicing: Interest Coverage Ratio is too low ({icr}x < {MIN_REQUIRED_ICR}x required)"
+    if icr < min_icr:
+        return True, f"Insolvent Debt Servicing: Interest Coverage Ratio is too low ({icr}x < {min_icr}x required)"
         
     # Rule C: Volatility Check
     if beta and beta > 1.8:
@@ -163,11 +218,18 @@ def risk_management_node(state: PortfolioState):
     """Enforces Margin of Safety, sector caps, and uses structured JSON reasoning for LLM risk checks."""
     print("\n--- [4. Risk Management Agent] Enforcing Margin of Safety, Macro AI & ICR Rules ---")
     
-    # Extract macro summary
-    macro_threats = state.get("macro_threats_detected", [])
-    threats_text = " ".join(macro_threats) if macro_threats else "Market is stable with normal consolidation."
+    macro_regime = state.get("macro_regime", "NEUTRAL")
+    recent_headlines=state.get("macro_headlines")
+    headlines_text = "\n".join([f"- {h}" for h in recent_headlines])
+    prompt = (
+        f"You are an expert macroeconomic strategist analyzing current Indian market conditions:\n{headlines_text}\n\n"
+        "Provide a concise 1-2 sentence macro summary highlighting key growth opportunities, sectoral tailwinds, or emerging risks. "
+        "Do not just say 'None'—extract the prevailing market sentiment."
+    )
     
-    print(f"   └─ Macro News Context: {threats_text}")
+    response = llm.invoke([HumanMessage(content=prompt)])
+    threats_text = response.content.strip()
+
     approved_stocks = []
     for stock, data in state["technical_results"].items():
         margin = data["margin_of_safety"]
@@ -183,9 +245,11 @@ def risk_management_node(state: PortfolioState):
         debt_to_equity = meta.get("debt_to_equity", 0.0)
         icr = meta.get("icr", 2.0)
         beta = meta.get("beta", 1.0)
+        crar = meta.get("capital_ratio",0.0)
+        net_npa=meta.get("credit_loss_ratio",0.99)
 
         # Rule 3: Advanced ICR & Financial Health Check
-        is_unhealthy, health_reason = evaluate_stock_risk(sector, debt_to_equity, icr, beta)
+        is_unhealthy, health_reason = evaluate_stock_risk(macro_regime,sector, debt_to_equity, icr, beta, crar, net_npa)
         if is_unhealthy:
             print(f"   └─ ⚠️ VETOED (Balance Sheet): {stock} ({sector}) -> Reason: {health_reason}")
             continue

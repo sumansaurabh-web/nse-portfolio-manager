@@ -14,7 +14,10 @@ def test_sqlite_persistence_and_node(tmp_path):
             "TCS": {"market_price": 2000.0, "intrinsic_value": 2500.0, "margin_of_safety": 25.0}
         },
         "db_path":"test_portfolio.db",
-        "messages": ["Test log message"]
+        "messages": ["Test log message"],
+        "macro_regime":"NEUTRAL",
+        "global_macro_snapshot":"the news",
+        "macro_headlines":["A","B","C","D","E","F"]
     }
 
     # Test LangGraph node wrapper
@@ -69,7 +72,8 @@ def test_holding_lock_active_within_7_days(tmp_path):
             "TCS": {"market_price": 2000.0, "intrinsic_value": 2500.0, "margin_of_safety": 25.0}
         },
         "db_path":str(tmp_path/"test_portfolio.db"),
-        "messages": ["Test log message"]
+        "messages": ["Test log message"],
+        "macro_headlines":["A","B","C","D","E","F"]
     }
 
     save_run_to_sqlite(sample_state)

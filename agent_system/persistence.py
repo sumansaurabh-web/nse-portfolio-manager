@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import json
 import smtplib
 from datetime import datetime, timedelta
 from email.mime.text import MIMEText
@@ -48,7 +49,12 @@ def save_run_to_sqlite(final_state: dict):
     
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     approved_str = ", ".join(final_state.get("selected_portfolio_stocks", []))
-    macro_summary = " ".join(final_state.get("macro_threats_detected", ["None"]))
+    macro_summary_payload = {
+        "regime": final_state.get("macro_regime", "NEUTRAL"),
+        "global_indicators": final_state.get("global_macro_snapshot"),
+        "headlines": final_state.get("macro_headlines")[:5]  # Store top 5 relevant headlines
+    }
+    macro_summary = json.dumps(macro_summary_payload)
     
     # Insert main run summary
     cursor.execute(
